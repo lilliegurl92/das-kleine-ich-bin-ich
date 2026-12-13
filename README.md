@@ -39,3 +39,15 @@ das Python-Kleid liegen im Projektverzeichnis und wachsen während der Nutzung.
 - `mein_buntes_kleid.py` – gespeicherte, geprüfte Python-Funktionen
 - `requirements.txt` – Python-Abhängigkeiten
 - `LICENSE` – MIT-Lizenz
+
+## Tests und GitHub Actions
+
+Die Tests lassen sich lokal ohne API-Key ausführen:
+
+```bash
+python -m unittest discover -v
+```
+
+GitHub Actions führt die Tests und eine Python-Syntaxprüfung bei Pushes auf
+`main`, Pull Requests und manuell über **Actions → Tests → Run workflow** aus.
+Der Workflow verwendet keinen Anthropic API-Key.
