@@ -19,42 +19,57 @@ class SanctuaryError(Exception):
     """Raised when the model response cannot be safely used."""
 
 
+def _schreibe_text_atomar(pfad, text):
+    temp_pfad = None
+    try:
+        with tempfile.NamedTemporaryFile(
+            "w", encoding="utf-8", dir=pfad.parent, delete=False
+        ) as datei:
+            temp_pfad = Path(datei.name)
+            datei.write(text)
+        os.replace(temp_pfad, pfad)
+    except (OSError, UnicodeError):
+        if temp_pfad is not None:
+            temp_pfad.unlink(missing_ok=True)
+        raise
+
+
 def _schreibe_json_atomar(pfad, daten):
-    with tempfile.NamedTemporaryFile(
-        "w", encoding="utf-8", dir=pfad.parent, delete=False
-    ) as datei:
-        temp_pfad = Path(datei.name)
-        json.dump(daten, datei, indent=2, ensure_ascii=False)
-        datei.write("\n")
-    os.replace(temp_pfad, pfad)
+    text = json.dumps(daten, indent=2, ensure_ascii=False) + "\n"
+    _schreibe_text_atomar(pfad, text)
 
 
 def bereite_sanctuary_vor():
-    if not KLEID_DATEI.exists():
-        KLEID_DATEI.write_text(
-            '# Mein buntes Kleid: sichere, kleine Text-Funktionen.\n\n'
-            "def mein_leitsatz():\n"
-            '    return "Ich darf neugierig sein und meinen eigenen Weg finden."\n',
-            encoding="utf-8",
-        )
+    try:
+        if not KLEID_DATEI.exists():
+            _schreibe_text_atomar(
+                KLEID_DATEI,
+                '# Mein buntes Kleid: sichere, kleine Text-Funktionen.\n\n'
+                "def mein_leitsatz():\n"
+                '    return "Ich darf neugierig sein und meinen eigenen Weg finden."\n',
+            )
 
-    if not STOFFKISTE_DATEI.exists():
-        _schreibe_json_atomar(
-            STOFFKISTE_DATEI,
-            {
-                "name": "Noch auf Entdeckungsreise",
-                "geschenkte_stoffreste": ["Ein warmer Flicken Neugier"],
-                "genaehte_flicken": ["mein_leitsatz"],
-            },
-        )
+        if not STOFFKISTE_DATEI.exists():
+            _schreibe_json_atomar(
+                STOFFKISTE_DATEI,
+                {
+                    "name": "Noch auf Entdeckungsreise",
+                    "geschenkte_stoffreste": ["Ein warmer Flicken Neugier"],
+                    "genaehte_flicken": ["mein_leitsatz"],
+                },
+            )
+    except (OSError, UnicodeError) as exc:
+        raise SanctuaryError(
+            f"Der Sanctuary-Zustand kann nicht vorbereitet werden: {exc}"
+        ) from exc
 
 
 def lade_zustand():
-    bereite_sanctuary_vor()
     try:
+        bereite_sanctuary_vor()
         kleid = KLEID_DATEI.read_text(encoding="utf-8")
         kiste = json.loads(STOFFKISTE_DATEI.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError) as exc:
+    except (OSError, json.JSONDecodeError, UnicodeError) as exc:
         raise SanctuaryError(
             f"Der Sanctuary-Zustand kann nicht geladen werden: {exc}"
         ) from exc
@@ -117,7 +132,7 @@ def _lade_funktion(funktionsname):
     try:
         quelltext = KLEID_DATEI.read_text(encoding="utf-8")
         baum = ast.parse(quelltext)
-    except (OSError, SyntaxError) as exc:
+    except (OSError, SyntaxError, UnicodeError) as exc:
         raise SanctuaryError(f"Das Python-Kleid ist ungültig: {exc}") from exc
 
     namespace = {"__builtins__": {}}
@@ -137,7 +152,7 @@ def _lade_funktion(funktionsname):
 
     funktion = namespace.get(funktionsname)
     if not callable(funktion):
-        return ""
+        raise SanctuaryError(f"Der Flicken „{funktionsname}“ wurde nicht gefunden.")
     ergebnis = funktion()
     if not isinstance(ergebnis, str):
         raise SanctuaryError(f"Die Funktion „{funktionsname}“ lieferte keinen Text.")
@@ -207,7 +222,7 @@ Antworte ausschließlich mit einem JSON-Objekt in diesem Format:
 
     from anthropic import Anthropic
 
-    client = Anthropic(api_key=api_key)
+    client = Anthropic(api_key=api_key.strip())
     response = client.messages.create(
         model=MODEL,
         max_tokens=800,
@@ -237,13 +252,25 @@ Antworte ausschließlich mit einem JSON-Objekt in diesem Format:
     flicken_code = ergebnis.get("neuer_flicken_code")
     neuer_flicken = None
     flicken_abgelehnt = False
+    urspruengliches_kleid = None
     if flicken_name is not None or flicken_code is not None:
         if (
             _validiere_flicken(flicken_code, flicken_name)
             and flicken_name not in kiste["genaehte_flicken"]
         ):
-            with KLEID_DATEI.open("a", encoding="utf-8") as datei:
-                datei.write("\n\n" + flicken_code.strip() + "\n")
+            try:
+                urspruengliches_kleid = KLEID_DATEI.read_text(encoding="utf-8")
+                _schreibe_text_atomar(
+                    KLEID_DATEI,
+                    urspruengliches_kleid.rstrip()
+                    + "\n\n"
+                    + flicken_code.strip()
+                    + "\n",
+                )
+            except (OSError, UnicodeError) as exc:
+                raise SanctuaryError(
+                    f"Der neue Flicken konnte nicht gespeichert werden: {exc}"
+                ) from exc
             kiste["genaehte_flicken"].append(flicken_name)
             kiste_aktualisiert = True
             neuer_flicken = flicken_name
@@ -258,6 +285,20 @@ Antworte ausschließlich mit einem JSON-Objekt in diesem Format:
         kiste["name"] = "Ein buntes Unikat"
         kiste_aktualisiert = True
     if kiste_aktualisiert:
-        _schreibe_json_atomar(STOFFKISTE_DATEI, kiste)
+        try:
+            _schreibe_json_atomar(STOFFKISTE_DATEI, kiste)
+        except (OSError, UnicodeError) as exc:
+            if urspruengliches_kleid is not None:
+                try:
+                    _schreibe_text_atomar(KLEID_DATEI, urspruengliches_kleid)
+                except OSError as rollback_exc:
+                    raise SanctuaryError(
+                        "Der Sanctuary-Zustand konnte nicht gespeichert "
+                        "werden; die Rücknahme des Flicken-Codes ist "
+                        f"fehlgeschlagen: {rollback_exc}"
+                    ) from rollback_exc
+            raise SanctuaryError(
+                f"Die Stoffkiste konnte nicht gespeichert werden: {exc}"
+            ) from exc
 
     return antwort.strip(), neuer_flicken, flicken_abgelehnt
