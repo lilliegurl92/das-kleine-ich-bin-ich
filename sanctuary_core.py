@@ -10,6 +10,7 @@ BASE_DIR = Path(__file__).resolve().parent
 KLEID_DATEI = BASE_DIR / "mein_buntes_kleid.py"
 STOFFKISTE_DATEI = BASE_DIR / "stoffkiste.json"
 MODEL = "claude-sonnet-4-6"
+OPENAI_COMPATIBLE_PROVIDER = "openai-compatible"
 MAX_PATCH_LENGTH = 1000
 
 LOGGER = logging.getLogger(__name__)
@@ -168,11 +169,73 @@ def _json_antwort(text):
     return ergebnis
 
 
-def begegnung_im_sanctuary(mensch_impuls, api_key):
+def _frage_anthropic(system_prompt, mensch_impuls, api_key, model):
+    from anthropic import Anthropic, AnthropicError
+
+    try:
+        client = Anthropic(api_key=api_key)
+        response = client.messages.create(
+            model=model,
+            max_tokens=800,
+            temperature=0.75,
+            system=system_prompt,
+            messages=[{"role": "user", "content": mensch_impuls}],
+        )
+    except AnthropicError as exc:
+        raise SanctuaryError(f"Die Anfrage an Anthropic ist fehlgeschlagen: {exc}") from exc
+
+    return next(
+        (block.text for block in response.content if getattr(block, "type", None) == "text"),
+        None,
+    )
+
+
+def _frage_openai_kompatibel(system_prompt, mensch_impuls, api_key, model, base_url):
+    from openai import OpenAI, OpenAIError
+
+    try:
+        client = OpenAI(
+            api_key=api_key or "ollama",
+            base_url=base_url,
+        )
+        response = client.chat.completions.create(
+            model=model,
+            max_tokens=800,
+            temperature=0.75,
+            messages=[
+                {"role": "system", "content": system_prompt},
+                {"role": "user", "content": mensch_impuls},
+            ],
+        )
+    except OpenAIError as exc:
+        raise SanctuaryError(
+            f"Die Anfrage an den OpenAI-kompatiblen Anbieter ist fehlgeschlagen: {exc}"
+        ) from exc
+
+    if not response.choices:
+        return None
+    return response.choices[0].message.content
+
+
+def begegnung_im_sanctuary(
+    mensch_impuls,
+    api_key,
+    provider="anthropic",
+    model=MODEL,
+    base_url="https://api.openai.com/v1",
+):
     if not isinstance(mensch_impuls, str) or not mensch_impuls.strip():
         raise ValueError("Bitte gib einen Gedanken oder Impuls ein.")
-    if not api_key or not api_key.strip():
+    if provider not in ("anthropic", OPENAI_COMPATIBLE_PROVIDER):
+        raise ValueError("Bitte wähle einen unterstützten KI-Anbieter.")
+    if not isinstance(model, str) or not model.strip():
+        raise ValueError("Bitte gib eine Modell-ID ein.")
+    if provider == "anthropic" and (not api_key or not api_key.strip()):
         raise ValueError("Ein Anthropic API-Key ist erforderlich.")
+    if provider == OPENAI_COMPATIBLE_PROVIDER and (
+        not isinstance(base_url, str) or not base_url.strip()
+    ):
+        raise ValueError("Bitte gib die API-Adresse des Anbieters ein.")
 
     kleid, kiste = lade_zustand()
     system_prompt = f"""
@@ -205,20 +268,12 @@ Antworte ausschließlich mit einem JSON-Objekt in diesem Format:
 }}
 """
 
-    from anthropic import Anthropic
-
-    client = Anthropic(api_key=api_key)
-    response = client.messages.create(
-        model=MODEL,
-        max_tokens=800,
-        temperature=0.75,
-        system=system_prompt,
-        messages=[{"role": "user", "content": mensch_impuls}],
-    )
-    text_block = next(
-        (block.text for block in response.content if getattr(block, "type", None) == "text"),
-        None,
-    )
+    if provider == "anthropic":
+        text_block = _frage_anthropic(system_prompt, mensch_impuls, api_key, model)
+    else:
+        text_block = _frage_openai_kompatibel(
+            system_prompt, mensch_impuls, api_key, model, base_url
+        )
     if text_block is None:
         raise SanctuaryError("Das Modell hat keinen Antworttext geliefert.")
 

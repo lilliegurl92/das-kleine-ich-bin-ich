@@ -2,9 +2,9 @@ import html
 import os
 
 import streamlit as st
-from anthropic import AnthropicError
 
 from sanctuary_core import (
+    OPENAI_COMPATIBLE_PROVIDER,
     SanctuaryError,
     begegnung_im_sanctuary,
     fuehre_flicken_aus,
@@ -61,19 +61,49 @@ st.caption(
 )
 
 with st.sidebar:
-    st.header("🔑 Zugang zum Sanctuary")
-    api_key = st.text_input(
-        "Anthropic API-Key",
-        value=os.environ.get("ANTHROPIC_API_KEY", ""),
-        type="password",
+    st.header("⚙️ KI-Einstellungen")
+    provider_label = st.selectbox("Anbieter", ["Anthropic", "OpenAI-kompatibel"])
+    provider = (
+        "anthropic" if provider_label == "Anthropic" else OPENAI_COMPATIBLE_PROVIDER
     )
+    if provider == "anthropic":
+        model = st.text_input(
+            "Modell-ID",
+            value=os.environ.get("ANTHROPIC_MODEL", "claude-sonnet-4-6"),
+            help="Zum Beispiel claude-sonnet-4-6 oder eine andere verfügbare Claude-Modell-ID.",
+            key="anthropic_model",
+        )
+        api_key = st.text_input(
+            "Anthropic API-Schlüssel",
+            value=os.environ.get("ANTHROPIC_API_KEY", ""),
+            type="password",
+        )
+        base_url = None
+    else:
+        model = st.text_input(
+            "Modell-ID",
+            value=os.environ.get("OPENAI_MODEL", "gpt-4o-mini"),
+            help="Modellname des Anbieters, z. B. gpt-4o-mini oder ein lokales Modell.",
+            key="openai_model",
+        )
+        api_key = st.text_input(
+            "API-Schlüssel (bei lokalen Modellen meist leer)",
+            value=os.environ.get("OPENAI_API_KEY", ""),
+            type="password",
+        )
+        base_url = st.text_input(
+            "API-Adresse",
+            value=os.environ.get("OPENAI_BASE_URL", "https://api.openai.com/v1"),
+            help="OpenAI-kompatible API, z. B. http://localhost:11434/v1 für Ollama.",
+        )
     st.markdown("---")
     st.markdown(
-        "**So funktioniert es:**\n"
+        "**Schnellstart:**\n"
         "1. Wähle einen Stoffrest aus der Galerie oder schreibe selbst.\n"
-        "2. Das Wesen antwortet und kann einen Python-Flicken nähen.\n"
-        "3. Rechts siehst du die gespeicherten Flicken und den aktuellen Code."
+        "2. Trage Anbieter, Modell und bei Bedarf den API-Schlüssel ein.\n"
+        "3. Die Antwort und sichere Python-Flicken erscheinen rechts."
     )
+    st.caption("Schlüssel werden nicht in den Projektdateien gespeichert.")
     st.caption("Die KI ist kein bewusstes oder fühlendes Wesen.")
 
 try:
@@ -99,9 +129,9 @@ if "messages" not in st.session_state:
 def sende_impuls(text_impuls):
     try:
         antwort, neuer_flicken, flicken_abgelehnt = begegnung_im_sanctuary(
-            text_impuls, api_key
+            text_impuls, api_key, provider, model, base_url
         )
-    except (ValueError, SanctuaryError, AnthropicError, OSError) as exc:
+    except (ValueError, SanctuaryError, OSError) as exc:
         st.error(f"Die Begegnung konnte nicht verarbeitet werden: {exc}")
         return
 
@@ -133,7 +163,7 @@ with col_chat:
     for idx, (label, impuls_text) in enumerate(STOFFREST_GALERIE.items()):
         with galerie_cols[idx % 2]:
             if st.button(label, use_container_width=True):
-                if not api_key:
+                if provider == "anthropic" and not api_key:
                     st.error("Bitte gib links zuerst deinen Anthropic API-Key ein.")
                 else:
                     with st.spinner("Schaut in die Stoffkiste und näht..."):
@@ -150,7 +180,7 @@ with col_chat:
     if prompt := st.chat_input(
         "Schreibe einen Gedanken, eine Frage oder einen Stoffrest..."
     ):
-        if not api_key:
+        if provider == "anthropic" and not api_key:
             st.error("Bitte gib links deinen Anthropic API-Key ein.")
         else:
             with st.spinner("Schaut in die Stoffkiste und näht vielleicht einen Flicken..."):
